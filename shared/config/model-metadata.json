@@ -1,0 +1,64 @@
+{
+  "model_name": "ILD-XR Hierarchical Pipeline (paper deployment)",
+  "description": "lungmask R231 preprocessing + Med3D-initialized 3D ResNet-18 (ResNet3DHeads: BatchNorm, SE, 512-d projection) with three Softmax heads combined by the manuscript soft cascade. The default checkpoint is the post-holdout deployment refinement and is intended for biomarker/full-volume outputs only; it is not independent held-out evidence.",
+  "owner": "ILD-XR",
+  "input_modality": "ct",
+  "input_description": "Single DICOM chest CT series. Cohort: 113 patients / 3075 slices / 120 series. Evaluation: patient-disjoint 70/30 holdout (79 train / 34 test patients; 3418 train / 600 test patches, exact 50/50 Normal vs ILD). No external validation.",
+  "version": "4.1.0",
+  "classes": ["Normal", "Emphysema", "Fibrosis", "Ground Glass", "Micronodules", "Consolidation"],
+  "hierarchical_heads": {
+    "binary": "head_bin: Normal vs Any-ILD (primary binary estimate)",
+    "three_class": "head_hier: Normal / Fibrotic / NonFibrotic (branch attribution)",
+    "five_class": "head_path: Emphysema / Fibrosis / Ground Glass / Micronodules / Consolidation (biomarker mapping)"
+  },
+  "architecture": {
+    "stage1": "lungmask R231 (fixed preprocessing, not trained); 1 mm isotropic, HU [-1350, 150]",
+    "stage2_encoder": "ResNet3DHeads (3D ResNet-18 + SE + BatchNorm, 512-d projection) from 02_hierarchical_training.ipynb",
+    "stage2_heads": "head_bin (2) + head_hier (3) + head_path (5), trained jointly",
+    "deployment_refinement": "best held-out checkpoint -> layer4 + projection + all heads continue jointly on a balanced full-cohort subset (manuscript Sec. 3)"
+  },
+  "inference": {
+    "patch_size": [16, 64, 64],
+    "dense_stride": [4, 8, 8],
+    "max_patches": 8000,
+    "median_filter": 3,
+    "cascade": "P(pattern) = P(ILD) x P(branch|ILD) x P(pattern|branch); no hard intermediate gates",
+    "voxel_decision": "plain argmax of count-weighted soft-cascade votes",
+    "tta": "8 flips used for final held-out evaluation only",
+    "cascade_path_thresh": 0.005,
+    "cascade_prob_thresh": 0.45,
+    "patient_rule_note": "dual-threshold patient summary is exploratory app behavior, not independent held-out evidence"
+  },
+  "checkpoint": {
+    "preferred_file": "backend-api/weights/checkpoint_deployment.pt",
+    "format": "raw state_dict (or {'model': state_dict}) from notebook Section 9",
+    "loader": "PaperHierarchicalEncoder3D",
+    "fallback_files": ["backend-api/weights/hierarchical.pth", "legacy encoder3d_foldN.pth + softmax3d_foldN.pth"]
+  },
+  "evaluation": {
+    "protocol": "patient-disjoint 70/30 holdout; all generalization claims rest on this split",
+    "patch_binary": {
+      "f1": 0.587,
+      "f1_ci": [0.538, 0.635],
+      "auc": 0.690,
+      "auc_ci": [0.647, 0.731],
+      "accuracy": 0.622,
+      "precision": 0.647,
+      "recall": 0.537,
+      "mcc": 0.247,
+      "ece": 0.056,
+      "brier": 0.223
+    },
+    "patient_cascade_exploratory": {
+      "f1": 0.694,
+      "auc": 0.734,
+      "accuracy": 0.559,
+      "recall": 0.531,
+      "ild_gating": "17/32",
+      "note": "32 ILD / 2 Normal test patients, no clinical labels; all-ILD baseline F1=0.970. No specificity/PPV claim."
+    },
+    "conditional_branch_macro_f1": 0.752,
+    "conditional_terminal_macro_f1": 0.420
+  },
+  "limitations": "Exploratory prioritisation and monitoring only. External validation and a prospective reader study are required before any clinical deployment claim."
+}
